@@ -75,6 +75,15 @@ app.use('/api/users', proxy(USER_SERVICE_URL, {
   proxyReqPathResolver: (req) => '/api/users' + req.url
 }));
 
+// Route Admin User creation
+app.use('/admin/users', proxy(USER_SERVICE_URL, {
+  proxyReqPathResolver: (req) => '/api/admin/users' + req.url
+}));
+
+app.use('/api/admin/users', proxy(USER_SERVICE_URL, {
+  proxyReqPathResolver: (req) => '/api/admin/users' + req.url
+}));
+
 // 2. Route Fire Extinguisher & Maintenance requests
 app.use('/api/extinguishers', proxy(EXTINGUISHER_SERVICE_URL, {
   proxyReqPathResolver: (req) => '/api/extinguishers' + req.url

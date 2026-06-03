@@ -61,15 +61,14 @@ const authenticateJWT = (req, res, next) => {
 
 // --- AUTHENTICATION ENDPOINTS ---
 
-// 1. User Registration
+// 1. User Registration (Public - restricted to USER role only)
 app.post('/api/auth/register', async (req, res) => {
-  const { first_name, last_name, email, password, role } = req.body;
+  const { first_name, last_name, email, password } = req.body;
 
   if (!first_name || !last_name || !email || !password) {
     return res.status(400).json({ error: 'First Name, Last Name, Email, and Password are required' });
   }
 
-  // Basic email validation
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!emailRegex.test(email)) {
     return res.status(400).json({ error: 'Invalid email address format' });
@@ -79,10 +78,9 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(400).json({ error: 'Password must be at least 6 characters long' });
   }
 
-  const assignedRole = role && ['Admin', 'Inspector', 'User'].includes(role) ? role : 'User';
+  const registrationRole = 'USER';
 
   try {
-    // Check if user already exists
     const userCheck = await db.query('SELECT * FROM users WHERE email = $1', [email.toLowerCase().trim()]);
     if (userCheck.rows.length > 0) {
       return res.status(409).json({ error: 'A user with this email address already exists' });
@@ -90,45 +88,32 @@ app.post('/api/auth/register', async (req, res) => {
 
     const passwordHash = bcrypt.hashSync(password, 10);
     
-    // Insert user as Pending verification
+    // Create user in Pending status
     const newUser = await db.query(
       `INSERT INTO users (first_name, last_name, email, password_hash, role, status)
        VALUES ($1, $2, $3, $4, $5, 'Pending') RETURNING id, first_name, last_name, email, role, status`,
-      [first_name, last_name, email.toLowerCase().trim(), passwordHash, assignedRole]
+      [first_name, last_name, email.toLowerCase().trim(), passwordHash, registrationRole]
     );
 
     // Generate verification OTP
     const otp = generateOTP();
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes expiry
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
+    await db.query('INSERT INTO otp_codes (email, code, purpose, expires_at) VALUES ($1, $2, $3, $4)', [email.toLowerCase().trim(), otp, 'register', expiresAt]);
 
-    await db.query(
-      'INSERT INTO otp_codes (email, code, purpose, expires_at) VALUES ($1, $2, $3, $4)',
-      [email.toLowerCase().trim(), otp, 'register', expiresAt]
+    // Send email notification (async)
+    sendEmailNotification(
+      email.toLowerCase().trim(),
+      'Verify Your TZW LTD Account',
+      `Your verification OTP is ${otp}. It will expire in 10 minutes.`,
+      `<h2>Verify Email</h2><p>Your OTP code is: <strong>${otp}</strong></p>`
     );
 
-    // Send email via Notification Service
-    const textContent = `Welcome to TZW LTD Fire Safety! Your verification OTP code is ${otp}. It will expire in 10 minutes.`;
-    const htmlContent = `
-      <div style="font-family: Arial, sans-serif; padding: 20px; border: 1px solid #eee; border-radius: 8px; max-width: 500px;">
-        <h2 style="color: #d32f2f;">Verify Your Email Address</h2>
-        <p>Thank you for registering with TZW LTD Fire Safety Management. Use the OTP code below to verify your email:</p>
-        <div style="font-size: 24px; font-weight: bold; background: #f5f5f5; padding: 10px; text-align: center; letter-spacing: 5px; color: #333; margin: 20px 0; border-radius: 4px;">
-          ${otp}
-        </div>
-        <p style="color: #666; font-size: 12px;">This code is valid for 10 minutes. If you did not request this, please ignore this email.</p>
-      </div>
-    `;
-
-    // Fire-and-forget or await, let's fire-and-forget to keep registration response fast
-    sendEmailNotification(email.toLowerCase().trim(), 'Verify Your TZW LTD Account', textContent, htmlContent);
-
     res.status(201).json({
-      message: 'Registration successful. A verification OTP has been sent to your email.',
-      user: newUser.rows[0],
-      otp_required: true
+      message: 'Account registered successfully. An OTP verification email has been sent.',
+      user: newUser.rows[0]
     });
   } catch (error) {
-    console.error('[USER-SERVICE] Registration error:', error.message);
+    console.error('[USER-SERVICE] Register error:', error.message);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -144,10 +129,10 @@ app.post('/api/auth/verify-otp', async (req, res) => {
   try {
     const cleanEmail = email.toLowerCase().trim();
     
-    // Find the latest valid OTP code for this email and purpose
+    // Find the latest valid OTP code for this email and purpose that has not been used
     const otpRes = await db.query(
       `SELECT * FROM otp_codes 
-       WHERE email = $1 AND code = $2 AND purpose = $3 AND expires_at > NOW() 
+       WHERE email = $1 AND code = $2 AND purpose = $3 AND used = false AND expires_at > NOW() 
        ORDER BY created_at DESC LIMIT 1`,
       [cleanEmail, code, purpose]
     );
@@ -156,8 +141,8 @@ app.post('/api/auth/verify-otp', async (req, res) => {
       return res.status(400).json({ error: 'Invalid or expired OTP code' });
     }
 
-    // Delete used OTP
-    await db.query('DELETE FROM otp_codes WHERE id = $1', [otpRes.rows[0].id]);
+    // Mark OTP as used
+    await db.query('UPDATE otp_codes SET used = true WHERE id = $1', [otpRes.rows[0].id]);
 
     if (purpose === 'register') {
       // Activate user account
@@ -173,7 +158,7 @@ app.post('/api/auth/verify-otp', async (req, res) => {
 
       // Generate JWT directly upon successful verification
       const user = updateRes.rows[0];
-      const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, JWT_SECRET, { expiresIn: '24h' });
+      const token = jwt.sign({ id: user.id, email: user.email, role: user.role.toUpperCase() }, JWT_SECRET, { expiresIn: '24h' });
 
       return res.status(200).json({
         message: 'Account successfully verified and activated.',
@@ -215,6 +200,11 @@ app.post('/api/auth/login', async (req, res) => {
 
     const user = userRes.rows[0];
 
+    // Check if account is active or deactivated
+    if (user.status === 'Inactive') {
+      return res.status(403).json({ error: 'Your account has been deactivated. Please contact an Administrator.' });
+    }
+
     // Check if account is active
     if (user.status === 'Pending') {
       // Re-generate OTP code to allow user to verify
@@ -236,8 +226,8 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
-    // Success: Generate JWT Token
-    const token = jwt.sign({ id: user.id, email: user.email, role: user.role }, JWT_SECRET, { expiresIn: '24h' });
+    // Success: Generate JWT Token (with uppercase role claim)
+    const token = jwt.sign({ id: user.id, email: user.email, role: user.role.toUpperCase() }, JWT_SECRET, { expiresIn: '24h' });
 
     res.status(200).json({
       message: 'Login successful',
@@ -247,7 +237,7 @@ app.post('/api/auth/login', async (req, res) => {
         first_name: user.first_name,
         last_name: user.last_name,
         email: user.email,
-        role: user.role,
+        role: user.role.toUpperCase(),
         status: user.status
       }
     });
@@ -446,7 +436,7 @@ app.put('/api/auth/change-password', authenticateJWT, async (req, res) => {
 
 // 4. Admin Endpoint - List and Manage Users
 app.get('/api/users', authenticateJWT, async (req, res) => {
-  if (req.user.role !== 'Admin') {
+  if (req.user.role !== 'ADMIN') {
     return res.status(430).json({ error: 'Forbidden: Admin access only' });
   }
 
@@ -463,7 +453,7 @@ app.get('/api/users', authenticateJWT, async (req, res) => {
 
 // 5. Admin Endpoint - Update User Role / Status
 app.put('/api/users/:id', authenticateJWT, async (req, res) => {
-  if (req.user.role !== 'Admin') {
+  if (req.user.role !== 'ADMIN') {
     return res.status(403).json({ error: 'Forbidden: Admin access only' });
   }
 
@@ -475,12 +465,12 @@ app.put('/api/users/:id', authenticateJWT, async (req, res) => {
     const params = [];
     let paramIndex = 1;
 
-    if (role && ['Admin', 'Inspector', 'User'].includes(role)) {
+    if (role && ['ADMIN', 'INSPECTOR', 'USER'].includes(role.toUpperCase())) {
       fieldsToUpdate.push(`role = $${paramIndex++}`);
-      params.push(role);
+      params.push(role.toUpperCase());
     }
 
-    if (status && ['Pending', 'Active'].includes(status)) {
+    if (status && ['Pending', 'Active', 'Inactive'].includes(status)) {
       fieldsToUpdate.push(`status = $${paramIndex++}`);
       params.push(status);
     }
@@ -510,7 +500,7 @@ app.put('/api/users/:id', authenticateJWT, async (req, res) => {
 
 // 6. Admin Endpoint - Delete User
 app.delete('/api/users/:id', authenticateJWT, async (req, res) => {
-  if (req.user.role !== 'Admin') {
+  if (req.user.role !== 'ADMIN') {
     return res.status(403).json({ error: 'Forbidden: Admin access only' });
   }
 
@@ -538,6 +528,96 @@ app.delete('/api/users/:id', authenticateJWT, async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
+// 7. Admin Endpoint - Create User
+app.post('/api/admin/users', authenticateJWT, async (req, res) => {
+  if (req.user.role !== 'ADMIN') {
+    return res.status(403).json({ error: 'Forbidden: Admin access only' });
+  }
+
+  const { first_name, last_name, email, password, role } = req.body;
+
+  if (!first_name || !last_name || !email || !password || !role) {
+    return res.status(400).json({ error: 'First Name, Last Name, Email, Password, and Role are required' });
+  }
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!emailRegex.test(email)) {
+    return res.status(400).json({ error: 'Invalid email address format' });
+  }
+
+  if (password.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters long' });
+  }
+
+  const upperRole = role.toUpperCase();
+  if (!['ADMIN', 'INSPECTOR', 'USER'].includes(upperRole)) {
+    return res.status(400).json({ error: 'Invalid role. Choose ADMIN, INSPECTOR, or USER' });
+  }
+
+  try {
+    const userCheck = await db.query('SELECT * FROM users WHERE email = $1', [email.toLowerCase().trim()]);
+    if (userCheck.rows.length > 0) {
+      return res.status(409).json({ error: 'A user with this email address already exists' });
+    }
+
+    const passwordHash = bcrypt.hashSync(password, 10);
+    
+    const newUser = await db.query(
+      `INSERT INTO users (first_name, last_name, email, password_hash, role, status)
+       VALUES ($1, $2, $3, $4, $5, 'Active') RETURNING id, first_name, last_name, email, role, status`,
+      [first_name, last_name, email.toLowerCase().trim(), passwordHash, upperRole]
+    );
+
+    // Send email notification with credentials
+    sendEmailNotification(
+      email.toLowerCase().trim(),
+      'Your TZW LTD Employee Account Credentials',
+      `Hello ${first_name}, an administrator has created your account. Role: ${upperRole}. Use your email and password "${password}" to log in at the portal.`,
+      `<h2>Account Created</h2>
+       <p>Hello <strong>${first_name} ${last_name}</strong>,</p>
+       <p>An administrator has created your profile on the TZW LTD Fire Safety portal.</p>
+       <ul>
+         <li><strong>Role Assigned:</strong> ${upperRole}</li>
+         <li><strong>Login Email:</strong> ${email.toLowerCase().trim()}</li>
+         <li><strong>Temporary Password:</strong> <code>${password}</code></li>
+       </ul>
+       <p style="margin-top: 15px;">Please log in and update your password.</p>`
+    );
+
+    res.status(201).json({
+      message: 'User account created successfully by Admin.',
+      user: newUser.rows[0]
+    });
+  } catch (error) {
+    console.error('[USER-SERVICE] Admin create user error:', error.message);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
+// Startup check: Guarantee at least one ADMIN exists
+async function ensureAdminExists() {
+  try {
+    const adminCheck = await db.query("SELECT COUNT(*) FROM users WHERE role = 'ADMIN'");
+    if (parseInt(adminCheck.rows[0].count) === 0) {
+      console.log('[USER-SERVICE] No ADMIN user found in database. Seeding default ADMIN user...');
+      const defaultAdminEmail = 'admin@tzw.com';
+      const defaultAdminPassword = 'password123';
+      const passwordHash = bcrypt.hashSync(defaultAdminPassword, 10);
+      await db.query(
+        `INSERT INTO users (first_name, last_name, email, password_hash, role, status)
+         VALUES ($1, $2, $3, $4, $5, 'Active')`,
+        ['System', 'Admin', defaultAdminEmail, passwordHash, 'ADMIN']
+      );
+      console.log(`[USER-SERVICE] Default ADMIN user seeded successfully: ${defaultAdminEmail} / ${defaultAdminPassword}`);
+    } else {
+      console.log('[USER-SERVICE] Database has active ADMIN users.');
+    }
+  } catch (error) {
+    console.error('[USER-SERVICE] Startup Admin seeding check failed:', error.message);
+  }
+}
+
+app.listen(PORT, async () => {
   console.log(`User & Auth Service running on port ${PORT}`);
+  await ensureAdminExists();
 });

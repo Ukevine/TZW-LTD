@@ -94,8 +94,9 @@ app.get('/api/reports/inspections', authenticateJWT, async (req, res) => {
               e.serial_number, e.location,
               u.first_name, u.last_name
        FROM inspections i
-       JOIN extinguishers e ON i.extinguisher_id = e.id
-       LEFT JOIN users u ON i.inspector_id = u.id
+       JOIN extinguisher_assignments ea ON i.assignment_id = ea.id
+       JOIN extinguishers e ON ea.extinguisher_id = e.id
+       LEFT JOIN users u ON ea.inspector_id = u.id
        ORDER BY i.created_at DESC LIMIT 5`
     );
 
@@ -211,8 +212,9 @@ app.get('/api/reports/export/csv', authenticateJWT, async (req, res) => {
         `SELECT i.id, e.serial_number as extinguisher_serial, e.location, i.scheduled_date, i.scheduled_time, i.status,
                 u.first_name || ' ' || u.last_name as inspector_name
          FROM inspections i
-         JOIN extinguishers e ON i.extinguisher_id = e.id
-         LEFT JOIN users u ON i.inspector_id = u.id
+         JOIN extinguisher_assignments ea ON i.assignment_id = ea.id
+         JOIN extinguishers e ON ea.extinguisher_id = e.id
+         LEFT JOIN users u ON ea.inspector_id = u.id
          ORDER BY i.scheduled_date ASC`
       );
       const headers = ['id', 'extinguisher_serial', 'location', 'scheduled_date', 'scheduled_time', 'status', 'inspector_name'];
@@ -279,7 +281,8 @@ app.get('/api/reports/export/pdf', authenticateJWT, async (req, res) => {
       const dataRes = await db.query(
         `SELECT e.serial_number, e.location, i.scheduled_date::TEXT as date, i.scheduled_time::TEXT as time, i.status
          FROM inspections i
-         JOIN extinguishers e ON i.extinguisher_id = e.id
+         JOIN extinguisher_assignments ea ON i.assignment_id = ea.id
+         JOIN extinguishers e ON ea.extinguisher_id = e.id
          ORDER BY i.scheduled_date ASC`
       );
       queryData = dataRes.rows;

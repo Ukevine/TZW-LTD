@@ -51,6 +51,20 @@ export default function App() {
   });
   const [inspForm, setInspForm] = useState({ scheduled_date: '', scheduled_time: '', inspector_id: '' });
   const [maintForm, setMaintForm] = useState({ action_taken: '', maintenance_date: '', issues_identified: '', notes: '' });
+  const [createUserForm, setCreateUserForm] = useState({ first_name: '', last_name: '', email: '', password: '', role: 'USER' });
+  const [assignInspectorId, setAssignInspectorId] = useState('');
+
+  // Password visibility states
+  const [showPassword, setShowPassword] = useState({
+    login: false,
+    register: false,
+    resetNew: false,
+    resetConfirm: false,
+    createUser: false
+  });
+
+  const [completeInspForm, setCompleteInspForm] = useState({ inspection_status: 'OK', issues_identified: '', notes: '' });
+  const [selectedInspection, setSelectedInspection] = useState(null);
 
   // Load session from local storage on mount
   useEffect(() => {
@@ -80,7 +94,7 @@ export default function App() {
       fetchInspections(1);
     } else if (view === 'reports') {
       fetchReportStats();
-    } else if (view === 'users' && user?.role === 'Admin') {
+    } else if (view === 'users' && user?.role === 'ADMIN') {
       fetchUsersList();
     } else if (view === 'dashboard') {
       fetchReportStats();
@@ -151,7 +165,7 @@ export default function App() {
       last_name: e.target.last_name.value,
       email: e.target.email.value,
       password: e.target.password.value,
-      role: e.target.role.value
+      role: 'USER'
     };
 
     try {
@@ -317,6 +331,20 @@ export default function App() {
     } catch (err) {}
   };
 
+  const handleCompleteInspection = async (e) => {
+    e.preventDefault();
+    try {
+      await apiRequest(`/extinguishers/inspections/${selectedInspection.id}/complete`, {
+        method: 'POST',
+        body: JSON.stringify(completeInspForm)
+      });
+      triggerAlert('success', 'Inspection completed and summary saved successfully');
+      setCompleteInspForm({ inspection_status: 'OK', issues_identified: '', notes: '' });
+      setActiveModal(null);
+      if (view === 'inspections') fetchInspections(inspPagination.page);
+    } catch (err) {}
+  };
+
   const handleLogMaintenance = async (e) => {
     e.preventDefault();
     try {
@@ -377,6 +405,48 @@ export default function App() {
       });
       triggerAlert('success', 'User account deleted successfully');
       fetchUsersList();
+    } catch (err) {}
+  };
+
+  const handleAdminCreateUser = async (e) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify(createUserForm)
+      });
+      triggerAlert('success', 'User account created successfully');
+      setCreateUserForm({ first_name: '', last_name: '', email: '', password: '', role: 'USER' });
+      setActiveModal(null);
+      fetchUsersList();
+    } catch (err) {}
+  };
+
+  const handleAssignExtinguisher = async (e) => {
+    e.preventDefault();
+    try {
+      if (!assignInspectorId) {
+        if (selectedExtinguisher.assignment_id) {
+          await apiRequest(`/extinguishers/assignments/${selectedExtinguisher.assignment_id}`, {
+            method: 'DELETE'
+          });
+          triggerAlert('success', 'Extinguisher assignment removed');
+        } else {
+          triggerAlert('info', 'Extinguisher is already unassigned');
+        }
+      } else {
+        await apiRequest('/extinguishers/assignments', {
+          method: 'POST',
+          body: JSON.stringify({
+            extinguisher_id: selectedExtinguisher.id,
+            inspector_id: Number(assignInspectorId)
+          })
+        });
+        triggerAlert('success', 'Extinguisher successfully assigned to Inspector');
+      }
+      setAssignInspectorId('');
+      setActiveModal(null);
+      fetchExtinguishers(extPagination.page);
     } catch (err) {}
   };
 
@@ -524,7 +594,7 @@ export default function App() {
                   Reports
                 </span>
               </li>
-              {user.role === 'Admin' && (
+              {user.role === 'ADMIN' && (
                 <li>
                   <span className={`nav-link ${view === 'users' ? 'active' : ''}`} onClick={() => setView('users')}>
                     Users
@@ -564,7 +634,34 @@ export default function App() {
                 </div>
                 <div className="form-group">
                   <label className="form-label">Password</label>
-                  <input type="password" name="password" className="form-input" placeholder="••••••••" required />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type={showPassword.login ? 'text' : 'password'}
+                      name="password"
+                      className="form-input"
+                      style={{ paddingRight: '2.5rem' }}
+                      placeholder="••••••••"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword({ ...showPassword, login: !showPassword.login })}
+                      style={{
+                        position: 'absolute',
+                        right: '10px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '1.1rem',
+                        color: 'var(--text-secondary)',
+                        padding: '5px'
+                      }}
+                    >
+                      {showPassword.login ? '👁️' : '🙈'}
+                    </button>
+                  </div>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
                   <span className="nav-link" style={{ fontSize: '0.85rem' }} onClick={() => setView('forgot-password')}>
@@ -575,10 +672,10 @@ export default function App() {
                   {loading ? <div className="spinner"></div> : 'Login'}
                 </button>
               </form>
-              <div style={{ marginTop: '1.5rem', textAlign: 'center', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+              <div style={{ marginTop: '1.5rem', textAlign: 'center', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
                 Don't have an account?{' '}
                 <span className="nav-link" style={{ fontWeight: 'bold' }} onClick={() => setView('register')}>
-                  Sign Up
+                  Register Now
                 </span>
               </div>
             </div>
@@ -610,15 +707,38 @@ export default function App() {
                 </div>
                 <div className="form-group">
                   <label className="form-label">Role Profile</label>
-                  <select name="role" className="form-select">
-                    <option value="User">User (Facility Staff)</option>
-                    <option value="Inspector">Inspector (Field Safety Staff)</option>
-                    <option value="Admin">Administrator</option>
-                  </select>
+                  <input type="text" className="form-input" value="USER (Facility Staff)" disabled />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Password</label>
-                  <input type="password" name="password" className="form-input" placeholder="Min. 6 characters" required />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type={showPassword.register ? 'text' : 'password'}
+                      name="password"
+                      className="form-input"
+                      style={{ paddingRight: '2.5rem' }}
+                      placeholder="Min. 6 characters"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword({ ...showPassword, register: !showPassword.register })}
+                      style={{
+                        position: 'absolute',
+                        right: '10px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '1.1rem',
+                        color: 'var(--text-secondary)',
+                        padding: '5px'
+                      }}
+                    >
+                      {showPassword.register ? '👁️' : '🙈'}
+                    </button>
+                  </div>
                 </div>
                 <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '1rem' }} disabled={loading}>
                   {loading ? <div className="spinner"></div> : 'Register Account'}
@@ -706,11 +826,63 @@ export default function App() {
               <form onSubmit={handleResetPassword}>
                 <div className="form-group">
                   <label className="form-label">New Password</label>
-                  <input type="password" name="new_password" className="form-input" required />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type={showPassword.resetNew ? 'text' : 'password'}
+                      name="new_password"
+                      className="form-input"
+                      style={{ paddingRight: '2.5rem' }}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword({ ...showPassword, resetNew: !showPassword.resetNew })}
+                      style={{
+                        position: 'absolute',
+                        right: '10px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '1.1rem',
+                        color: 'var(--text-secondary)',
+                        padding: '5px'
+                      }}
+                    >
+                      {showPassword.resetNew ? '👁️' : '🙈'}
+                    </button>
+                  </div>
                 </div>
                 <div className="form-group">
                   <label className="form-label">Confirm Password</label>
-                  <input type="password" name="confirm_password" className="form-input" required />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type={showPassword.resetConfirm ? 'text' : 'password'}
+                      name="confirm_password"
+                      className="form-input"
+                      style={{ paddingRight: '2.5rem' }}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword({ ...showPassword, resetConfirm: !showPassword.resetConfirm })}
+                      style={{
+                        position: 'absolute',
+                        right: '10px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '1.1rem',
+                        color: 'var(--text-secondary)',
+                        padding: '5px'
+                      }}
+                    >
+                      {showPassword.resetConfirm ? '👁️' : '🙈'}
+                    </button>
+                  </div>
                 </div>
                 <button type="submit" className="btn btn-primary" style={{ width: '100%', marginTop: '1rem' }}>
                   Update Password
@@ -851,7 +1023,7 @@ export default function App() {
                 <h2>Fire Extinguisher Inventory</h2>
                 <p style={{ color: 'var(--text-secondary)' }}>Log, inspect, and update safety equipment</p>
               </div>
-              {user.role === 'Admin' && (
+              {user.role === 'ADMIN' && (
                 <button className="btn btn-primary" onClick={openCreateModal}>
                   ➕ Register New Extinguisher
                 </button>
@@ -901,6 +1073,7 @@ export default function App() {
                       <th>Size</th>
                       <th>Exp. Date</th>
                       <th>Status</th>
+                      <th>Assigned Inspector</th>
                       <th style={{ textAlign: 'right' }}>Actions</th>
                     </tr>
                   </thead>
@@ -918,25 +1091,46 @@ export default function App() {
                           <td>
                             <span className={`badge badge-${ext.status.toLowerCase()}`}>{ext.status}</span>
                           </td>
+                          <td>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                              <span style={{ fontSize: '0.9rem' }}>
+                                {ext.inspector_first_name ? `${ext.inspector_first_name} ${ext.inspector_last_name}` : <em style={{ color: 'var(--text-muted)' }}>Unassigned</em>}
+                              </span>
+                              {user.role === 'ADMIN' && (
+                                <button
+                                  className="btn btn-secondary"
+                                  style={{ padding: '0.2rem 0.5rem', fontSize: '0.7rem', height: 'auto', display: 'inline-flex' }}
+                                  onClick={() => {
+                                    setSelectedExtinguisher(ext);
+                                    setAssignInspectorId(ext.inspector_id || '');
+                                    fetchUsersList();
+                                    setActiveModal('assign-ext');
+                                  }}
+                                >
+                                  Assign
+                                </button>
+                              )}
+                            </div>
+                          </td>
                           <td style={{ textAlign: 'right' }}>
                             <div style={{ display: 'inline-flex', gap: '0.5rem' }}>
                               
                               {/* Schedule Action (User & Admin) */}
-                              {['Admin', 'User'].includes(user.role) && (
+                              {['ADMIN', 'USER'].includes(user.role) && (
                                 <button className="btn btn-secondary" style={{ padding: '0.4rem 0.75rem', fontSize: '0.75rem' }} onClick={() => openScheduleModal(ext)}>
                                   Schedule
                                 </button>
                               )}
 
                               {/* Maintenance Action (Inspector & Admin) */}
-                              {['Admin', 'Inspector'].includes(user.role) && (
+                              {['ADMIN', 'INSPECTOR'].includes(user.role) && (
                                 <button className="btn btn-secondary" style={{ padding: '0.4rem 0.75rem', fontSize: '0.75rem' }} onClick={() => openMaintenanceModal(ext)}>
                                   Log Service
                                 </button>
                               )}
 
                               {/* Edit/Delete (Admin) */}
-                              {user.role === 'Admin' && (
+                              {user.role === 'ADMIN' && (
                                 <>
                                   <button className="btn btn-secondary" style={{ padding: '0.4rem 0.6rem', fontSize: '0.75rem', color: '#60a5fa' }} onClick={() => openEditModal(ext)}>
                                     ✏️
@@ -953,7 +1147,7 @@ export default function App() {
                       ))
                     ) : (
                       <tr>
-                        <td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
+                        <td colSpan="8" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
                           No fire extinguishers found.
                         </td>
                       </tr>
@@ -1025,6 +1219,7 @@ export default function App() {
                       <th>Scheduled Time</th>
                       <th>Status</th>
                       <th>Assigned Inspector</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1042,11 +1237,43 @@ export default function App() {
                           <td>
                             {insp.inspector_first_name ? `${insp.inspector_first_name} ${insp.inspector_last_name}` : <em style={{ color: 'var(--text-muted)' }}>Unassigned</em>}
                           </td>
+                          <td style={{ textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', gap: '0.5rem', justifyContent: 'flex-end', width: '100%' }}>
+                              {insp.status === 'Pending' && (user.role === 'ADMIN' || (user.role === 'INSPECTOR' && Number(user.id) === Number(insp.inspector_id))) && (
+                                <button
+                                  className="btn btn-primary"
+                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}
+                                  onClick={() => {
+                                    setSelectedInspection(insp);
+                                    setCompleteInspForm({ inspection_status: 'OK', issues_identified: '', notes: '' });
+                                    setActiveModal('complete-insp');
+                                  }}
+                                >
+                                  Complete
+                                </button>
+                              )}
+                              {insp.status === 'Completed' && insp.inspection_status && (
+                                <button
+                                  className="btn btn-secondary"
+                                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}
+                                  onClick={() => {
+                                    setSelectedInspection(insp);
+                                    setActiveModal('view-insp-summary');
+                                  }}
+                                >
+                                  View Summary
+                                </button>
+                              )}
+                              {!(insp.status === 'Pending' && (user.role === 'ADMIN' || (user.role === 'INSPECTOR' && Number(user.id) === Number(insp.inspector_id)))) && !(insp.status === 'Completed' && insp.inspection_status) && (
+                                <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>-</span>
+                              )}
+                            </div>
+                          </td>
                         </tr>
                       ))
                     ) : (
                       <tr>
-                        <td colSpan="7" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
+                        <td colSpan="8" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
                           No inspections found.
                         </td>
                       </tr>
@@ -1272,9 +1499,20 @@ export default function App() {
         )}
 
         {/* VIEW: ADMIN USER MANAGEMENT */}
-        {view === 'users' && user?.role === 'Admin' && (
+        {view === 'users' && user?.role === 'ADMIN' && (
           <div className="animate-fade-in">
-            <h2 style={{ marginBottom: '2rem' }}>System Access & Role Control</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+              <h2>System Access & Role Control</h2>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setCreateUserForm({ first_name: '', last_name: '', email: '', password: '', role: 'USER' });
+                  setActiveModal('create-user');
+                }}
+              >
+                ➕ Create New User
+              </button>
+            </div>
             <div className="glass-panel" style={{ padding: 0 }}>
               <div className="table-container">
                 <table className="glass-table">
@@ -1301,25 +1539,25 @@ export default function App() {
                             value={u.role}
                             onChange={(e) => handleUpdateUser(u.id, e.target.value, u.status)}
                           >
-                            <option value="User">User</option>
-                            <option value="Inspector">Inspector</option>
-                            <option value="Admin">Admin</option>
+                            <option value="USER">USER</option>
+                            <option value="INSPECTOR">INSPECTOR</option>
+                            <option value="ADMIN">ADMIN</option>
                           </select>
                         </td>
                         <td>
-                          <span className={`badge ${u.status === 'Active' ? 'badge-active' : 'badge-pending'}`}>
+                          <span className={`badge ${u.status === 'Active' ? 'badge-active' : u.status === 'Pending' ? 'badge-pending' : 'badge-inactive'}`}>
                             {u.status}
                           </span>
                         </td>
                         <td style={{ textAlign: 'right' }}>
                           <div style={{ display: 'inline-flex', gap: '0.5rem', alignItems: 'center' }}>
-                            {u.status === 'Pending' ? (
+                            {Number(u.id) !== Number(user?.id) ? (
                               <button
-                                className="btn btn-primary"
+                                className={u.status === 'Active' ? 'btn btn-secondary' : 'btn btn-primary'}
                                 style={{ padding: '0.4rem 0.75rem', fontSize: '0.75rem' }}
-                                onClick={() => handleUpdateUser(u.id, u.role, 'Active')}
+                                onClick={() => handleUpdateUser(u.id, u.role, u.status === 'Active' ? 'Inactive' : 'Active')}
                               >
-                                Activate Account
+                                {u.status === 'Active' ? 'Deactivate' : 'Activate'}
                               </button>
                             ) : (
                               <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Verified ✓</span>
@@ -1574,6 +1812,241 @@ export default function App() {
                   </button>
                 </div>
               </form>
+            </div>
+          )}
+
+          {/* MODAL: CREATE USER */}
+          {activeModal === 'create-user' && (
+            <div className="glass-panel animate-fade-in" style={{ width: '100%', maxWidth: '500px', background: 'var(--bg-secondary)' }}>
+              <h3>Create New User Account</h3>
+              <form onSubmit={handleAdminCreateUser} style={{ marginTop: '1.5rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <div className="form-group">
+                    <label className="form-label">First Name</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={createUserForm.first_name}
+                      required
+                      onChange={(e) => setCreateUserForm({ ...createUserForm, first_name: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label className="form-label">Last Name</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      value={createUserForm.last_name}
+                      required
+                      onChange={(e) => setCreateUserForm({ ...createUserForm, last_name: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Email Address</label>
+                  <input
+                    type="email"
+                    className="form-input"
+                    value={createUserForm.email}
+                    required
+                    placeholder="e.g. employee@tzw.com"
+                    onChange={(e) => setCreateUserForm({ ...createUserForm, email: e.target.value })}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Password</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type={showPassword.createUser ? 'text' : 'password'}
+                      className="form-input"
+                      style={{ paddingRight: '2.5rem' }}
+                      value={createUserForm.password}
+                      required
+                      placeholder="Min. 6 characters"
+                      onChange={(e) => setCreateUserForm({ ...createUserForm, password: e.target.value })}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword({ ...showPassword, createUser: !showPassword.createUser })}
+                      style={{
+                        position: 'absolute',
+                        right: '10px',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        cursor: 'pointer',
+                        fontSize: '1.1rem',
+                        color: 'var(--text-secondary)',
+                        padding: '5px'
+                      }}
+                    >
+                      {showPassword.createUser ? '👁️' : '🙈'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Role</label>
+                  <select
+                    className="form-select"
+                    value={createUserForm.role}
+                    onChange={(e) => setCreateUserForm({ ...createUserForm, role: e.target.value })}
+                  >
+                    <option value="USER">USER</option>
+                    <option value="INSPECTOR">INSPECTOR</option>
+                    <option value="ADMIN">ADMIN</option>
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem' }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Create User
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* MODAL: ASSIGN INSPECTOR */}
+          {activeModal === 'assign-ext' && (
+            <div className="glass-panel animate-fade-in" style={{ width: '100%', maxWidth: '500px', background: 'var(--bg-secondary)' }}>
+              <h3>Assign Inspector</h3>
+              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
+                Unit: <strong style={{ color: 'white' }}>{selectedExtinguisher.serial_number}</strong> ({selectedExtinguisher.location})
+              </p>
+              <form onSubmit={handleAssignExtinguisher} style={{ marginTop: '1.5rem' }}>
+                <div className="form-group">
+                  <label className="form-label">Select Inspector</label>
+                  <select
+                    className="form-select"
+                    value={assignInspectorId}
+                    onChange={(e) => setAssignInspectorId(e.target.value)}
+                  >
+                    <option value="">-- Unassigned --</option>
+                    {usersList
+                      .filter(u => u.role.toUpperCase() === 'INSPECTOR')
+                      .map(u => (
+                        <option key={u.id} value={u.id}>
+                          {u.first_name} {u.last_name} ({u.email})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem' }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Assign Inspector
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* MODAL: COMPLETE INSPECTION */}
+          {activeModal === 'complete-insp' && (
+            <div className="glass-panel animate-fade-in" style={{ width: '100%', maxWidth: '500px', background: 'var(--bg-secondary)' }}>
+              <h3>Submit Inspection Summary</h3>
+              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
+                Unit: <strong style={{ color: 'white' }}>{selectedInspection.serial_number}</strong> ({selectedInspection.location})
+              </p>
+              <form onSubmit={handleCompleteInspection} style={{ marginTop: '1.5rem' }}>
+                <div className="form-group">
+                  <label className="form-label">Inspection Status</label>
+                  <select
+                    className="form-select"
+                    value={completeInspForm.inspection_status}
+                    required
+                    onChange={(e) => setCompleteInspForm({ ...completeInspForm, inspection_status: e.target.value })}
+                  >
+                    <option value="OK">OK (Asset is fully functional)</option>
+                    <option value="NEEDS_MAINTENANCE">NEEDS MAINTENANCE (Requires service log)</option>
+                    <option value="FAULTY">FAULTY (Requires replacement / deactivation)</option>
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Issues Identified (Optional)</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={completeInspForm.issues_identified}
+                    placeholder="e.g. low pressure gauge, broken nozzle seal"
+                    onChange={(e) => setCompleteInspForm({ ...completeInspForm, issues_identified: e.target.value })}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Additional Notes & Remarks (Optional)</label>
+                  <textarea
+                    className="form-textarea"
+                    rows={3}
+                    value={completeInspForm.notes}
+                    placeholder="Provide additional safety observations..."
+                    onChange={(e) => setCompleteInspForm({ ...completeInspForm, notes: e.target.value })}
+                  ></textarea>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem' }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Submit Summary
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* MODAL: VIEW INSPECTION SUMMARY */}
+          {activeModal === 'view-insp-summary' && (
+            <div className="glass-panel animate-fade-in" style={{ width: '100%', maxWidth: '500px', background: 'var(--bg-secondary)' }}>
+              <h3>Inspection Summary Details</h3>
+              <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
+                Unit: <strong style={{ color: 'white' }}>{selectedInspection.serial_number}</strong> ({selectedInspection.location})
+              </p>
+              <div style={{ marginTop: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '0.75rem' }}>
+                  <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)' }}>Inspection Status:</span>
+                  <span className={`badge badge-${selectedInspection.inspection_status === 'OK' ? 'completed' : selectedInspection.inspection_status === 'NEEDS_MAINTENANCE' ? 'maintenance' : 'overdue'}`} style={{ fontSize: '0.9rem', fontWeight: 'bold' }}>
+                    {selectedInspection.inspection_status}
+                  </span>
+                </div>
+
+                <div>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>Issues Identified:</span>
+                  <div style={{ background: 'rgba(255,255,255,0.03)', padding: '0.75rem 1rem', borderRadius: '6px', border: '1px solid var(--border-glass)', fontSize: '0.95rem' }}>
+                    {selectedInspection.issues_identified || <em style={{ color: 'var(--text-muted)' }}>None reported</em>}
+                  </div>
+                </div>
+
+                <div>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>Notes & Remarks:</span>
+                  <div style={{ background: 'rgba(255,255,255,0.03)', padding: '0.75rem 1rem', borderRadius: '6px', border: '1px solid var(--border-glass)', fontSize: '0.95rem', minHeight: '60px' }}>
+                    {selectedInspection.notes || <em style={{ color: 'var(--text-muted)' }}>No notes provided</em>}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.5rem' }}>
+                  <span>Completed Date: {selectedInspection.updated_at ? selectedInspection.updated_at.split('T')[0] : selectedInspection.scheduled_date.split('T')[0]}</span>
+                  <span>Inspector: {selectedInspection.inspector_first_name} {selectedInspection.inspector_last_name}</span>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.5rem' }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setActiveModal(null)}>
+                    Close
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 

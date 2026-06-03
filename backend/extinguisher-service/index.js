@@ -52,7 +52,7 @@ const authenticateJWT = (req, res, next) => {
 
 const authorizeRoles = (allowedRoles) => {
   return (req, res, next) => {
-    if (!req.user || !allowedRoles.includes(req.user.role)) {
+    if (!req.user || !allowedRoles.map(r => r.toUpperCase()).includes(req.user.role.toUpperCase())) {
       return res.status(403).json({ error: 'Forbidden: Insufficient permissions' });
     }
     next();
@@ -62,7 +62,7 @@ const authorizeRoles = (allowedRoles) => {
 // --- FIRE EXTINGUISHER CRUD ENDPOINTS ---
 
 // 1. Create Extinguisher (Admin only)
-app.post('/api/extinguishers', authenticateJWT, authorizeRoles(['Admin']), async (req, res) => {
+app.post('/api/extinguishers', authenticateJWT, authorizeRoles(['ADMIN']), async (req, res) => {
   const { serial_number, location, type, size, installation_date, expiry_date, status } = req.body;
 
   if (!serial_number || !location || !type || !size || !installation_date || !expiry_date || !status) {
@@ -113,29 +113,56 @@ app.get('/api/extinguishers', authenticateJWT, async (req, res) => {
   const { status, type, search } = req.query;
 
   try {
-    let queryStr = 'SELECT * FROM extinguishers';
-    let countStr = 'SELECT COUNT(*) FROM extinguishers';
+    let queryStr = `
+      SELECT e.*, ea.id as assignment_id, ea.inspector_id,
+             u.first_name as inspector_first_name, u.last_name as inspector_last_name
+      FROM extinguishers e
+      LEFT JOIN extinguisher_assignments ea ON e.id = ea.extinguisher_id
+      LEFT JOIN users u ON ea.inspector_id = u.id
+    `;
+    let countStr = 'SELECT COUNT(*) FROM extinguishers e';
+    
+    // If inspector, restrict query to their assignments
+    if (req.user.role === 'INSPECTOR') {
+      queryStr = `
+        SELECT e.*, ea.id as assignment_id, ea.inspector_id,
+               u.first_name as inspector_first_name, u.last_name as inspector_last_name
+        FROM extinguishers e
+        JOIN extinguisher_assignments ea ON e.id = ea.extinguisher_id
+        LEFT JOIN users u ON ea.inspector_id = u.id
+      `;
+      countStr = 'SELECT COUNT(*) FROM extinguishers e JOIN extinguisher_assignments ea ON e.id = ea.extinguisher_id';
+    }
+
     const params = [];
     const countParams = [];
     let paramIndex = 1;
     const filterClauses = [];
 
+    // Force Inspector filter clause
+    if (req.user.role === 'INSPECTOR') {
+      filterClauses.push(`ea.inspector_id = $${paramIndex}`);
+      params.push(req.user.id);
+      countParams.push(req.user.id);
+      paramIndex++;
+    }
+
     if (status) {
-      filterClauses.push(`status = $${paramIndex}`);
+      filterClauses.push(`e.status = $${paramIndex}`);
       params.push(status);
       countParams.push(status);
       paramIndex++;
     }
 
     if (type) {
-      filterClauses.push(`type = $${paramIndex}`);
+      filterClauses.push(`e.type = $${paramIndex}`);
       params.push(type);
       countParams.push(type);
       paramIndex++;
     }
 
     if (search) {
-      filterClauses.push(`(serial_number ILIKE $${paramIndex} OR location ILIKE $${paramIndex})`);
+      filterClauses.push(`(e.serial_number ILIKE $${paramIndex} OR e.location ILIKE $${paramIndex})`);
       params.push(`%${search}%`);
       countParams.push(`%${search}%`);
       paramIndex++;
@@ -148,7 +175,7 @@ app.get('/api/extinguishers', authenticateJWT, async (req, res) => {
     }
 
     // Add pagination params
-    queryStr += ` ORDER BY serial_number ASC LIMIT $${paramIndex++} OFFSET $${paramIndex}`;
+    queryStr += ` ORDER BY e.serial_number ASC LIMIT $${paramIndex++} OFFSET $${paramIndex}`;
     params.push(limit, offset);
 
     // Get data
@@ -192,7 +219,7 @@ app.get('/api/extinguishers/:id', authenticateJWT, async (req, res) => {
 });
 
 // 4. Update Extinguisher (Admin only)
-app.put('/api/extinguishers/:id', authenticateJWT, authorizeRoles(['Admin']), async (req, res) => {
+app.put('/api/extinguishers/:id', authenticateJWT, authorizeRoles(['ADMIN']), async (req, res) => {
   const { id } = req.params;
   const { serial_number, location, type, size, installation_date, expiry_date, status } = req.body;
 
@@ -231,7 +258,7 @@ app.put('/api/extinguishers/:id', authenticateJWT, authorizeRoles(['Admin']), as
 });
 
 // 5. Delete Extinguisher (Admin only)
-app.delete('/api/extinguishers/:id', authenticateJWT, authorizeRoles(['Admin']), async (req, res) => {
+app.delete('/api/extinguishers/:id', authenticateJWT, authorizeRoles(['ADMIN']), async (req, res) => {
   const { id } = req.params;
 
   try {
@@ -248,12 +275,98 @@ app.delete('/api/extinguishers/:id', authenticateJWT, authorizeRoles(['Admin']),
   }
 });
 
+// --- ASSIGNMENT ENDPOINTS (Admin only) ---
+
+// 1. Create Assignment
+app.post('/api/extinguishers/assignments', authenticateJWT, authorizeRoles(['ADMIN']), async (req, res) => {
+  const { extinguisher_id, inspector_id } = req.body;
+  if (!extinguisher_id || !inspector_id) {
+    return res.status(400).json({ error: 'Extinguisher ID and Inspector ID are required' });
+  }
+
+  try {
+    // Check extinguisher
+    const extCheck = await db.query('SELECT id FROM extinguishers WHERE id = $1', [extinguisher_id]);
+    if (extCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Fire extinguisher not found' });
+    }
+
+    // Check inspector role
+    const userCheck = await db.query("SELECT role FROM users WHERE id = $1", [inspector_id]);
+    if (userCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Inspector user not found' });
+    }
+    if (userCheck.rows[0].role !== 'INSPECTOR') {
+      return res.status(400).json({ error: 'Assigned user must have INSPECTOR role' });
+    }
+
+    // Check duplicate assignment
+    const assignCheck = await db.query('SELECT id FROM extinguisher_assignments WHERE extinguisher_id = $1', [extinguisher_id]);
+    if (assignCheck.rows.length > 0) {
+      // Re-assign (delete then recreate)
+      await db.query('DELETE FROM extinguisher_assignments WHERE extinguisher_id = $1', [extinguisher_id]);
+    }
+
+    const insertRes = await db.query(
+      `INSERT INTO extinguisher_assignments (extinguisher_id, inspector_id, assigned_by)
+       VALUES ($1, $2, $3) RETURNING *`,
+      [extinguisher_id, inspector_id, req.user.id]
+    );
+
+    res.status(201).json({
+      message: 'Extinguisher successfully assigned to Inspector.',
+      assignment: insertRes.rows[0]
+    });
+  } catch (error) {
+    console.error('[EXTINGUISHER-SERVICE] Create assignment error:', error.message);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
+// 2. Delete Assignment
+app.delete('/api/extinguishers/assignments/:id', authenticateJWT, authorizeRoles(['ADMIN']), async (req, res) => {
+  const { id } = req.params;
+  try {
+    const delRes = await db.query('DELETE FROM extinguisher_assignments WHERE id = $1 RETURNING *', [id]);
+    if (delRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Assignment not found' });
+    }
+    res.status(200).json({ message: 'Assignment deleted successfully' });
+  } catch (error) {
+    console.error('[EXTINGUISHER-SERVICE] Delete assignment error:', error.message);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
+// 3. Get Assignments List
+app.get('/api/extinguishers/assignments', authenticateJWT, authorizeRoles(['ADMIN', 'INSPECTOR']), async (req, res) => {
+  try {
+    let query = `
+      SELECT ea.*, e.serial_number, e.location,
+             u.first_name as inspector_first_name, u.last_name as inspector_last_name
+      FROM extinguisher_assignments ea
+      JOIN extinguishers e ON ea.extinguisher_id = e.id
+      JOIN users u ON ea.inspector_id = u.id
+    `;
+    const params = [];
+    if (req.user.role === 'INSPECTOR') {
+      query += ' WHERE ea.inspector_id = $1';
+      params.push(req.user.id);
+    }
+    const resList = await db.query(query, params);
+    res.status(200).json(resList.rows);
+  } catch (error) {
+    console.error('[EXTINGUISHER-SERVICE] Get assignments error:', error.message);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
 // --- INSPECTION SCHEDULING ENDPOINTS ---
 
 // 1. Schedule Inspection (Users & Admin)
-app.post('/api/extinguishers/:id/schedule', authenticateJWT, authorizeRoles(['Admin', 'User']), async (req, res) => {
+app.post('/api/extinguishers/:id/schedule', authenticateJWT, authorizeRoles(['ADMIN', 'USER']), async (req, res) => {
   const { id } = req.params; // extinguisher id
-  const { scheduled_date, scheduled_time, inspector_id } = req.body;
+  const { scheduled_date, scheduled_time } = req.body;
 
   if (!scheduled_date || !scheduled_time) {
     return res.status(400).json({ error: 'Scheduled Date and Time are required' });
@@ -267,43 +380,43 @@ app.post('/api/extinguishers/:id/schedule', authenticateJWT, authorizeRoles(['Ad
     }
     const ext = extRes.rows[0];
 
-    // If inspector_id is provided, verify they are actually an Inspector or Admin
-    if (inspector_id) {
-      const userRes = await db.query('SELECT role, email, first_name FROM users WHERE id = $1', [inspector_id]);
-      if (userRes.rows.length === 0 || !['Inspector', 'Admin'].includes(userRes.rows[0].role)) {
-        return res.status(400).json({ error: 'Selected personnel must be a valid Inspector or Admin' });
-      }
+    // Find assignment for this extinguisher
+    const assignRes = await db.query(
+      `SELECT ea.id, ea.inspector_id, u.email, u.first_name, u.last_name
+       FROM extinguisher_assignments ea
+       JOIN users u ON ea.inspector_id = u.id
+       WHERE ea.extinguisher_id = $1`,
+      [id]
+    );
+    if (assignRes.rows.length === 0) {
+      return res.status(400).json({ error: 'This extinguisher must be assigned to an inspector before scheduling an inspection.' });
     }
 
+    const assignment = assignRes.rows[0];
+
     const insertRes = await db.query(
-      `INSERT INTO inspections (extinguisher_id, scheduled_date, scheduled_time, status, inspector_id)
-       VALUES ($1, $2, $3, 'Pending', $4) RETURNING *`,
-      [id, scheduled_date, scheduled_time, inspector_id || null]
+      `INSERT INTO inspections (assignment_id, scheduled_date, scheduled_time, status)
+       VALUES ($1, $2, $3, 'Pending') RETURNING *`,
+      [assignment.id, scheduled_date, scheduled_time]
     );
 
     // Trigger Notification
     // Send email to inspector if assigned
-    if (inspector_id) {
-      const inspectorRes = await db.query('SELECT email, first_name FROM users WHERE id = $1', [inspector_id]);
-      if (inspectorRes.rows.length > 0) {
-        const inspector = inspectorRes.rows[0];
-        const subject = 'New Inspection Scheduled - Action Required';
-        const text = `Hello ${inspector.first_name}, you have been assigned to inspect extinguisher ${ext.serial_number} at ${ext.location} on ${scheduled_date} at ${scheduled_time}.`;
-        const html = `
-          <h2>New Inspection Assignment</h2>
-          <p>Hello <strong>${inspector.first_name}</strong>,</p>
-          <p>You have been assigned a new fire extinguisher inspection:</p>
-          <ul>
-            <li><strong>Extinguisher Serial:</strong> ${ext.serial_number}</li>
-            <li><strong>Location:</strong> ${ext.location}</li>
-            <li><strong>Date:</strong> ${scheduled_date}</li>
-            <li><strong>Time:</strong> ${scheduled_time}</li>
-          </ul>
-          <p>Please update the system once the inspection is completed.</p>
-        `;
-        sendEmailNotification(inspector.email, subject, text, html);
-      }
-    }
+    const subject = 'New Inspection Scheduled - Action Required';
+    const text = `Hello ${assignment.first_name}, you have been assigned to inspect extinguisher ${ext.serial_number} at ${ext.location} on ${scheduled_date} at ${scheduled_time}.`;
+    const html = `
+      <h2>New Inspection Assignment</h2>
+      <p>Hello <strong>${assignment.first_name}</strong>,</p>
+      <p>You have been assigned a new fire extinguisher inspection:</p>
+      <ul>
+        <li><strong>Extinguisher Serial:</strong> ${ext.serial_number}</li>
+        <li><strong>Location:</strong> ${ext.location}</li>
+        <li><strong>Date:</strong> ${scheduled_date}</li>
+        <li><strong>Time:</strong> ${scheduled_time}</li>
+      </ul>
+      <p>Please update the system once the inspection is completed.</p>
+    `;
+    sendEmailNotification(assignment.email, subject, text, html);
 
     res.status(201).json({
       message: 'Inspection scheduled successfully',
@@ -324,23 +437,42 @@ app.get('/api/extinguishers/inspections/all', authenticateJWT, async (req, res) 
 
   try {
     let queryStr = `
-      SELECT i.*, e.serial_number, e.location, e.type as extinguisher_type,
+      SELECT i.*, ea.extinguisher_id, ea.inspector_id, e.serial_number, e.location, e.type as extinguisher_type,
              u.first_name as inspector_first_name, u.last_name as inspector_last_name
       FROM inspections i
-      JOIN extinguishers e ON i.extinguisher_id = e.id
-      LEFT JOIN users u ON i.inspector_id = u.id
+      JOIN extinguisher_assignments ea ON i.assignment_id = ea.id
+      JOIN extinguishers e ON ea.extinguisher_id = e.id
+      LEFT JOIN users u ON ea.inspector_id = u.id
     `;
-    let countStr = 'SELECT COUNT(*) FROM inspections';
+    let countStr = `
+      SELECT COUNT(*) 
+      FROM inspections i
+      JOIN extinguisher_assignments ea ON i.assignment_id = ea.id
+    `;
     const params = [];
     const countParams = [];
     let paramIndex = 1;
+    const filterClauses = [];
+
+    // Filter by inspector if caller is an INSPECTOR
+    if (req.user.role === 'INSPECTOR') {
+      filterClauses.push(`ea.inspector_id = $${paramIndex}`);
+      params.push(req.user.id);
+      countParams.push(req.user.id);
+      paramIndex++;
+    }
 
     if (status) {
-      queryStr += ` WHERE i.status = $${paramIndex}`;
-      countStr += ` WHERE status = $${paramIndex}`;
+      filterClauses.push(`i.status = $${paramIndex}`);
       params.push(status);
       countParams.push(status);
       paramIndex++;
+    }
+
+    if (filterClauses.length > 0) {
+      const clause = ' WHERE ' + filterClauses.join(' AND ');
+      queryStr += clause;
+      countStr += clause;
     }
 
     queryStr += ` ORDER BY i.scheduled_date ASC, i.scheduled_time ASC LIMIT $${paramIndex++} OFFSET $${paramIndex}`;
@@ -367,10 +499,82 @@ app.get('/api/extinguishers/inspections/all', authenticateJWT, async (req, res) 
   }
 });
 
+// 3. Complete Inspection and Submit Summary (Inspectors & Admins)
+app.post('/api/extinguishers/inspections/:id/complete', authenticateJWT, authorizeRoles(['ADMIN', 'INSPECTOR']), async (req, res) => {
+  const { id } = req.params; // inspection id
+  const { inspection_status, notes, issues_identified } = req.body;
+
+  if (!inspection_status || !['OK', 'NEEDS_MAINTENANCE', 'FAULTY'].includes(inspection_status)) {
+    return res.status(400).json({ error: 'Valid Inspection Status (OK, NEEDS_MAINTENANCE, or FAULTY) is required' });
+  }
+
+  try {
+    // Retrieve inspection with assignment details
+    const inspRes = await db.query(
+      `SELECT i.*, ea.extinguisher_id, ea.inspector_id 
+       FROM inspections i
+       JOIN extinguisher_assignments ea ON i.assignment_id = ea.id
+       WHERE i.id = $1`,
+      [id]
+    );
+
+    if (inspRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Inspection not found' });
+    }
+
+    const inspection = inspRes.rows[0];
+
+    if (inspection.status === 'Completed') {
+      return res.status(400).json({ error: 'This inspection has already been completed' });
+    }
+
+    // For INSPECTOR, check if they are the assigned inspector
+    if (req.user.role === 'INSPECTOR' && inspection.inspector_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden: You can only complete inspections assigned to you' });
+    }
+
+    // Update the inspection record
+    await db.query(
+      `UPDATE inspections 
+       SET status = 'Completed', 
+           inspection_status = $1, 
+           issues_identified = $2, 
+           notes = $3, 
+           updated_at = CURRENT_TIMESTAMP 
+       WHERE id = $4`,
+      [inspection_status, issues_identified || null, notes || null, id]
+    );
+
+    // Automatically update the associated extinguisher status
+    let extStatus = 'Active';
+    if (inspection_status === 'NEEDS_MAINTENANCE') {
+      extStatus = 'Maintenance';
+    } else if (inspection_status === 'FAULTY') {
+      extStatus = 'Inactive';
+    }
+
+    await db.query(
+      `UPDATE extinguishers 
+       SET status = $1, 
+           updated_at = CURRENT_TIMESTAMP 
+       WHERE id = $2`,
+      [extStatus, inspection.extinguisher_id]
+    );
+
+    res.status(200).json({
+      message: 'Inspection completed and summary saved successfully.',
+      extinguisher_status: extStatus
+    });
+  } catch (error) {
+    console.error('[EXTINGUISHER-SERVICE] Complete inspection error:', error.message);
+    res.status(500).json({ error: 'Internal Server Error' });
+  }
+});
+
 // --- MAINTENANCE LOGGING ENDPOINTS ---
 
 // 1. Log Maintenance Activity (Inspectors & Admins only)
-app.post('/api/extinguishers/:id/maintenance', authenticateJWT, authorizeRoles(['Admin', 'Inspector']), async (req, res) => {
+app.post('/api/extinguishers/:id/maintenance', authenticateJWT, authorizeRoles(['ADMIN', 'INSPECTOR']), async (req, res) => {
   const { id } = req.params; // extinguisher id
   const { action_taken, maintenance_date, issues_identified, notes } = req.body;
 
@@ -383,6 +587,17 @@ app.post('/api/extinguishers/:id/maintenance', authenticateJWT, authorizeRoles([
     const extRes = await db.query('SELECT serial_number FROM extinguishers WHERE id = $1', [id]);
     if (extRes.rows.length === 0) {
       return res.status(404).json({ error: 'Fire extinguisher not found' });
+    }
+
+    // Verify assignment
+    const assignRes = await db.query('SELECT id, inspector_id FROM extinguisher_assignments WHERE extinguisher_id = $1', [id]);
+    if (assignRes.rows.length === 0) {
+      return res.status(400).json({ error: 'This extinguisher is not assigned to any inspector.' });
+    }
+
+    const assignment = assignRes.rows[0];
+    if (req.user.role === 'INSPECTOR' && assignment.inspector_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden: You can only log maintenance for extinguishers assigned to you.' });
     }
 
     // Insert maintenance log
@@ -399,10 +614,10 @@ app.post('/api/extinguishers/:id/maintenance', authenticateJWT, authorizeRoles([
       [id]
     );
 
-    // 2. Find any pending inspections for this extinguisher and mark them as Completed
+    // 2. Find any pending inspections for this assignment and mark them as Completed
     await db.query(
-      "UPDATE inspections SET status = 'Completed', inspector_id = $1, updated_at = CURRENT_TIMESTAMP WHERE extinguisher_id = $2 AND status = 'Pending'",
-      [req.user.id, id]
+      "UPDATE inspections SET status = 'Completed', updated_at = CURRENT_TIMESTAMP WHERE assignment_id = $1 AND status = 'Pending'",
+      [assignment.id]
     );
 
     res.status(201).json({
