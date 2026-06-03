@@ -1,0 +1,416 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "TZW LTD - Fire Extinguisher Management System API",
+    "description": "RESTful Microservices API contracts for managing safety equipment, inspection schedules, maintenance logging, and analytical reports.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000",
+      "description": "API Gateway Server"
+    }
+  ],
+  "paths": {
+    "/api/auth/register": {
+      "post": {
+        "summary": "Register a new user account",
+        "description": "Creates a new user profile. New registrations default to Pending and generate an OTP verification email.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["first_name", "last_name", "email", "password"],
+                "properties": {
+                  "first_name": { "type": "string" },
+                  "last_name": { "type": "string" },
+                  "email": { "type": "string", "format": "email" },
+                  "password": { "type": "string", "minLength": 6 },
+                  "role": { "type": "string", "enum": ["Admin", "Inspector", "User"], "default": "User" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Registration successful. OTP sent." },
+          "400": { "description": "Invalid input fields." },
+          "409": { "description": "Email already exists." }
+        }
+      }
+    },
+    "/api/auth/verify-otp": {
+      "post": {
+        "summary": "Verify 6-digit email verification or password recovery OTP code",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "code", "purpose"],
+                "properties": {
+                  "email": { "type": "string" },
+                  "code": { "type": "string", "maxLength": 6 },
+                  "purpose": { "type": "string", "enum": ["register", "reset"] }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "OTP verified successfully. Returns JWT token if registration purpose." },
+          "400": { "description": "Invalid or expired OTP code." }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "summary": "Authenticate user credentials",
+        "description": "Returns a JWT session token. If the account is pending email activation, it returns a 403 error asking for verification.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "password"],
+                "properties": {
+                  "email": { "type": "string" },
+                  "password": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Login successful. Returns token and user object." },
+          "401": { "description": "Invalid email or password." },
+          "403": { "description": "Account pending verification." }
+        }
+      }
+    },
+    "/api/auth/profile": {
+      "get": {
+        "summary": "View logged-in user profile details",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Profile details returned." },
+          "401": { "description": "Unauthorized access token." }
+        }
+      },
+      "put": {
+        "summary": "Update user profile details",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["first_name", "last_name"],
+                "properties": {
+                  "first_name": { "type": "string" },
+                  "last_name": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Profile updated." }
+        }
+      }
+    },
+    "/api/auth/change-password": {
+      "put": {
+        "summary": "Change user account password",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["old_password", "new_password"],
+                "properties": {
+                  "old_password": { "type": "string" },
+                  "new_password": { "type": "string", "minLength": 6 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Password updated successfully." }
+        }
+      }
+    },
+    "/api/auth/forgot-password": {
+      "post": {
+        "summary": "Request a password recovery OTP",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email"],
+                "properties": {
+                  "email": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Recovery OTP sent." }
+        }
+      }
+    },
+    "/api/auth/reset-password": {
+      "post": {
+        "summary": "Reset password using recovery OTP code",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email", "code", "new_password"],
+                "properties": {
+                  "email": { "type": "string" },
+                  "code": { "type": "string" },
+                  "new_password": { "type": "string", "minLength": 6 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Password reset completed." }
+        }
+      }
+    },
+    "/api/extinguishers": {
+      "post": {
+        "summary": "Register a new fire extinguisher (Admin only)",
+        "security": [{ "bearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["serial_number", "location", "type", "size", "installation_date", "expiry_date", "status"],
+                "properties": {
+                  "serial_number": { "type": "string" },
+                  "location": { "type": "string" },
+                  "type": { "type": "string", "enum": ["Water", "CO2", "Foam", "Dry Chemical"] },
+                  "size": { "type": "string", "enum": ["2.5 lb", "5 lb", "9 lb", "12 lb"] },
+                  "installation_date": { "type": "string", "format": "date" },
+                  "expiry_date": { "type": "string", "format": "date" },
+                  "status": { "type": "string", "enum": ["Active", "Maintenance", "Expired", "Inactive"] }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Extinguisher created." }
+        }
+      },
+      "get": {
+        "summary": "List all fire extinguishers (Paginated)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 10 } },
+          { "name": "status", "in": "query", "schema": { "type": "string" } },
+          { "name": "type", "in": "query", "schema": { "type": "string" } },
+          { "name": "search", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Paginated list of extinguishers returned." }
+        }
+      }
+    },
+    "/api/extinguishers/{id}": {
+      "get": {
+        "summary": "Get extinguisher details by ID",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "Details returned." }
+        }
+      },
+      "put": {
+        "summary": "Update fire extinguisher details (Admin only)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "serial_number": { "type": "string" },
+                  "location": { "type": "string" },
+                  "type": { "type": "string" },
+                  "size": { "type": "string" },
+                  "installation_date": { "type": "string" },
+                  "expiry_date": { "type": "string" },
+                  "status": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Extinguisher updated." }
+        }
+      },
+      "delete": {
+        "summary": "Remove extinguisher record (Admin only)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "Extinguisher deleted." }
+        }
+      }
+    },
+    "/api/extinguishers/{id}/schedule": {
+      "post": {
+        "summary": "Schedule inspection for an extinguisher (User & Admin)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["scheduled_date", "scheduled_time"],
+                "properties": {
+                  "scheduled_date": { "type": "string", "format": "date" },
+                  "scheduled_time": { "type": "string" },
+                  "inspector_id": { "type": "integer" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Inspection scheduled." }
+        }
+      }
+    },
+    "/api/extinguishers/{id}/maintenance": {
+      "post": {
+        "summary": "Log maintenance activity (Inspector & Admin)",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["action_taken", "maintenance_date"],
+                "properties": {
+                  "action_taken": { "type": "string" },
+                  "maintenance_date": { "type": "string", "format": "date" },
+                  "issues_identified": { "type": "string" },
+                  "notes": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Maintenance logged. Sets status to Active and completes pending inspections." }
+        }
+      },
+      "get": {
+        "summary": "Retrieve maintenance history for an extinguisher",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "List of maintenance activities returned." }
+        }
+      }
+    },
+    "/api/reports/inventory": {
+      "get": {
+        "summary": "Retrieve inventory reports analytics summary",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Summary counts returned." }
+        }
+      }
+    },
+    "/api/reports/inspections": {
+      "get": {
+        "summary": "Retrieve inspections analytics summary",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Inspection counts returned." }
+        }
+      }
+    },
+    "/api/reports/compliance": {
+      "get": {
+        "summary": "Retrieve compliance analytics summary",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Compliance rating and expired counts returned." }
+        }
+      }
+    },
+    "/api/reports/maintenance": {
+      "get": {
+        "summary": "Retrieve maintenance analytics summary",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Maintenance total logs and recent activities returned." }
+        }
+      }
+    },
+    "/api/reports/export/csv": {
+      "get": {
+        "summary": "Download analytical data sheet as CSV file",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "report", "in": "query", "required": true, "schema": { "type": "string", "enum": ["inventory", "inspections", "compliance", "maintenance"] } }
+        ],
+        "responses": {
+          "200": { "description": "CSV file download stream returned." }
+        }
+      }
+    },
+    "/api/reports/export/pdf": {
+      "get": {
+        "summary": "Download analytical print report as PDF file",
+        "security": [{ "bearerAuth": [] }],
+        "parameters": [
+          { "name": "report", "in": "query", "required": true, "schema": { "type": "string", "enum": ["inventory", "inspections", "compliance", "maintenance"] } }
+        ],
+        "responses": {
+          "200": { "description": "PDF document download stream returned." }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  }
+}

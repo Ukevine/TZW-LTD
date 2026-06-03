@@ -1,0 +1,16 @@
+{
+  "name": "tzw-extinguisher-service",
+  "version": "1.0.0",
+  "description": "Fire Extinguisher & Maintenance Management Service",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.11.5"
+  }
+}

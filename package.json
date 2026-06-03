@@ -1,0 +1,15 @@
+{
+  "name": "tzw-fire-safety-management",
+  "version": "1.0.0",
+  "description": "Fire Extinguisher Management System Using RESTful Microservices",
+  "main": "run-all.js",
+  "scripts": {
+    "install:all": "npm install && npm install --prefix backend/gateway && npm install --prefix backend/auth-service && npm install --prefix backend/extinguisher-service && npm install --prefix backend/report-service && npm install --prefix backend/notification-service && npm install --prefix frontend",
+    "start": "node run-all.js"
+  },
+  "dependencies": {
+    "colors": "^1.4.0",
+    "dotenv": "^17.4.2",
+    "pg": "^8.21.0"
+  }
+}
