@@ -461,13 +461,26 @@ app.put('/api/users/:id', authenticateJWT, async (req, res) => {
   const { role, status } = req.body;
 
   try {
+    // Get the user's current role and email/name before update
+    const userCheck = await db.query('SELECT first_name, email, role FROM users WHERE id = $1', [id]);
+    if (userCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    const existingUser = userCheck.rows[0];
+
     const fieldsToUpdate = [];
     const params = [];
     let paramIndex = 1;
 
+    let roleChanged = false;
+    let newRole = null;
     if (role && ['ADMIN', 'INSPECTOR', 'USER'].includes(role.toUpperCase())) {
       fieldsToUpdate.push(`role = $${paramIndex++}`);
       params.push(role.toUpperCase());
+      if (role.toUpperCase() !== existingUser.role.toUpperCase()) {
+        roleChanged = true;
+        newRole = role.toUpperCase();
+      }
     }
 
     if (status && ['Pending', 'Active', 'Inactive'].includes(status)) {
@@ -486,6 +499,23 @@ app.put('/api/users/:id', authenticateJWT, async (req, res) => {
 
     if (updateRes.rows.length === 0) {
       return res.status(404).json({ error: 'User not found' });
+    }
+
+    // Send email notification if role changed
+    if (roleChanged && newRole) {
+      const subject = 'Your TZW LTD Account Role Has Changed';
+      const text = `Hello ${existingUser.first_name}, an administrator has updated your account role from ${existingUser.role} to ${newRole}.`;
+      const html = `
+        <h2>Account Role Updated</h2>
+        <p>Hello <strong>${existingUser.first_name}</strong>,</p>
+        <p>An administrator has changed your system access role on the TZW LTD Fire Safety portal.</p>
+        <ul>
+          <li><strong>Previous Role:</strong> ${existingUser.role}</li>
+          <li><strong>New Role:</strong> ${newRole}</li>
+        </ul>
+        <p>Please log in to the portal to see your updated permissions.</p>
+      `;
+      sendEmailNotification(existingUser.email, subject, text, html);
     }
 
     res.status(200).json({

@@ -95,15 +95,15 @@ CREATE INDEX idx_maintenance_extinguisher ON maintenance_logs(extinguisher_id);
 -- ==========================================
 -- SEED DATA
 -- password hash for 'kevine2026': $2a$10$GTWsvNp2nj6tomKTjFUsf.6WuwvOqTLlBBDBquOSSz6fpbMsZrFyS
--- password hash for 'password123': $2a$10$r9GgX1f6v4l5a8k0e0M1de2zOUpW3uB7G/XQ7B3Y9c9.vVl2uWdG.
+-- password hash for 'password123': $2a$10$RFkD1YRSs4pHI1/aGw7khe/TMrJEy3ASg29ze6z6pckRC8LiENnnm
 -- ==========================================
 
 -- Seed Users
 INSERT INTO users (first_name, last_name, email, password_hash, role, status) VALUES
 ('Uwase', 'Kevine', 'uwasek21@gmail.com', '$2a$10$GTWsvNp2nj6tomKTjFUsf.6WuwvOqTLlBBDBquOSSz6fpbMsZrFyS', 'ADMIN', 'Active'),
-('System', 'Admin', 'admin@tzw.com', '$2a$10$r9GgX1f6v4l5a8k0e0M1de2zOUpW3uB7G/XQ7B3Y9c9.vVl2uWdG.', 'ADMIN', 'Active'),
-('John', 'Inspector', 'inspector@tzw.com', '$2a$10$r9GgX1f6v4l5a8k0e0M1de2zOUpW3uB7G/XQ7B3Y9c9.vVl2uWdG.', 'INSPECTOR', 'Active'),
-('Jane', 'Client', 'user@tzw.com', '$2a$10$r9GgX1f6v4l5a8k0e0M1de2zOUpW3uB7G/XQ7B3Y9c9.vVl2uWdG.', 'USER', 'Active');
+('System', 'Admin', 'admin@tzw.com', '$2a$10$RFkD1YRSs4pHI1/aGw7khe/TMrJEy3ASg29ze6z6pckRC8LiENnnm', 'ADMIN', 'Active'),
+('John', 'Inspector', 'inspector@tzw.com', '$2a$10$RFkD1YRSs4pHI1/aGw7khe/TMrJEy3ASg29ze6z6pckRC8LiENnnm', 'INSPECTOR', 'Active'),
+('Jane', 'Client', 'user@tzw.com', '$2a$10$RFkD1YRSs4pHI1/aGw7khe/TMrJEy3ASg29ze6z6pckRC8LiENnnm', 'USER', 'Active');
 
 -- Seed Extinguishers
 INSERT INTO extinguishers (serial_number, location, type, size, installation_date, expiry_date, status) VALUES

@@ -81,6 +81,29 @@ app.post('/api/extinguishers', authenticateJWT, authorizeRoles(['ADMIN']), async
     return res.status(400).json({ error: 'Invalid status. Choose Active, Maintenance, Expired, or Inactive' });
   }
 
+  const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+  if (!dateRegex.test(installation_date) || !dateRegex.test(expiry_date)) {
+    return res.status(400).json({ error: 'Invalid date format. Use YYYY-MM-DD.' });
+  }
+
+  const todayLocal = new Date();
+  const offset = todayLocal.getTimezoneOffset();
+  const localToday = new Date(todayLocal.getTime() - (offset * 60 * 1000));
+  const todayStr = localToday.toISOString().split('T')[0];
+
+  if (installation_date > todayStr) {
+    return res.status(400).json({ error: 'Installation date cannot be in the future' });
+  }
+
+  if (expiry_date <= installation_date) {
+    return res.status(400).json({ error: 'Expiry date must be after the installation date' });
+  }
+
+  let finalStatus = status;
+  if (expiry_date < todayStr) {
+    finalStatus = 'Expired';
+  }
+
   try {
     // Check duplicate serial
     const dupRes = await db.query('SELECT id FROM extinguishers WHERE serial_number = $1', [serial_number.toUpperCase().trim()]);
@@ -91,7 +114,7 @@ app.post('/api/extinguishers', authenticateJWT, authorizeRoles(['ADMIN']), async
     const insertRes = await db.query(
       `INSERT INTO extinguishers (serial_number, location, type, size, installation_date, expiry_date, status)
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [serial_number.toUpperCase().trim(), location, type, size, installation_date, expiry_date, status]
+      [serial_number.toUpperCase().trim(), location, type, size, installation_date, expiry_date, finalStatus]
     );
 
     res.status(201).json({
@@ -227,6 +250,29 @@ app.put('/api/extinguishers/:id', authenticateJWT, authorizeRoles(['ADMIN']), as
     return res.status(400).json({ error: 'All fields are required' });
   }
 
+  const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+  if (!dateRegex.test(installation_date) || !dateRegex.test(expiry_date)) {
+    return res.status(400).json({ error: 'Invalid date format. Use YYYY-MM-DD.' });
+  }
+
+  const todayLocal = new Date();
+  const offset = todayLocal.getTimezoneOffset();
+  const localToday = new Date(todayLocal.getTime() - (offset * 60 * 1000));
+  const todayStr = localToday.toISOString().split('T')[0];
+
+  if (installation_date > todayStr) {
+    return res.status(400).json({ error: 'Installation date cannot be in the future' });
+  }
+
+  if (expiry_date <= installation_date) {
+    return res.status(400).json({ error: 'Expiry date must be after the installation date' });
+  }
+
+  let finalStatus = status;
+  if (expiry_date < todayStr) {
+    finalStatus = 'Expired';
+  }
+
   try {
     // Check if extinguisher exists
     const checkRes = await db.query('SELECT id FROM extinguishers WHERE id = $1', [id]);
@@ -244,7 +290,7 @@ app.put('/api/extinguishers/:id', authenticateJWT, authorizeRoles(['ADMIN']), as
       `UPDATE extinguishers 
        SET serial_number = $1, location = $2, type = $3, size = $4, installation_date = $5, expiry_date = $6, status = $7, updated_at = CURRENT_TIMESTAMP
        WHERE id = $8 RETURNING *`,
-      [serial_number.toUpperCase().trim(), location, type, size, installation_date, expiry_date, status, id]
+      [serial_number.toUpperCase().trim(), location, type, size, installation_date, expiry_date, finalStatus, id]
     );
 
     res.status(200).json({
@@ -370,6 +416,20 @@ app.post('/api/extinguishers/:id/schedule', authenticateJWT, authorizeRoles(['AD
 
   if (!scheduled_date || !scheduled_time) {
     return res.status(400).json({ error: 'Scheduled Date and Time are required' });
+  }
+
+  const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+  if (!dateRegex.test(scheduled_date)) {
+    return res.status(400).json({ error: 'Invalid scheduled date format. Use YYYY-MM-DD.' });
+  }
+
+  const todayLocal = new Date();
+  const offset = todayLocal.getTimezoneOffset();
+  const localToday = new Date(todayLocal.getTime() - (offset * 60 * 1000));
+  const todayStr = localToday.toISOString().split('T')[0];
+
+  if (scheduled_date < todayStr) {
+    return res.status(400).json({ error: 'Scheduled date cannot be in the past' });
   }
 
   try {

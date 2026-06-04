@@ -2,6 +2,12 @@ import React, { useState, useEffect } from 'react';
 
 const API_BASE = 'http://localhost:5000/api';
 
+const getTodayStr = () => {
+  const d = new Date();
+  const offset = d.getTimezoneOffset();
+  return new Date(d.getTime() - (offset * 60 * 1000)).toISOString().split('T')[0];
+};
+
 export default function App() {
   // Navigation & Views
   const [view, setView] = useState('login');
@@ -273,6 +279,15 @@ export default function App() {
 
   const handleCreateExtinguisher = async (e) => {
     e.preventDefault();
+    const today = getTodayStr();
+    if (extForm.installation_date > today) {
+      triggerAlert('error', 'Installation date cannot be in the future.');
+      return;
+    }
+    if (extForm.expiry_date <= extForm.installation_date) {
+      triggerAlert('error', 'Expiry date must be after the installation date.');
+      return;
+    }
     try {
       await apiRequest('/extinguishers', {
         method: 'POST',
@@ -286,6 +301,15 @@ export default function App() {
 
   const handleUpdateExtinguisher = async (e) => {
     e.preventDefault();
+    const today = getTodayStr();
+    if (extForm.installation_date > today) {
+      triggerAlert('error', 'Installation date cannot be in the future.');
+      return;
+    }
+    if (extForm.expiry_date <= extForm.installation_date) {
+      triggerAlert('error', 'Expiry date must be after the installation date.');
+      return;
+    }
     try {
       await apiRequest(`/extinguishers/${selectedExtinguisher.id}`, {
         method: 'PUT',
@@ -320,6 +344,11 @@ export default function App() {
 
   const handleScheduleInspection = async (e) => {
     e.preventDefault();
+    const today = getTodayStr();
+    if (inspForm.scheduled_date < today) {
+      triggerAlert('error', 'Scheduled date cannot be in the past.');
+      return;
+    }
     try {
       await apiRequest(`/extinguishers/${selectedExtinguisher.id}/schedule`, {
         method: 'POST',
@@ -501,7 +530,7 @@ export default function App() {
   const openCreateModal = () => {
     setExtForm({
       serial_number: '', location: '', type: 'Dry Chemical', size: '5 lb',
-      installation_date: new Date().toISOString().split('T')[0],
+      installation_date: getTodayStr(),
       expiry_date: new Date(Date.now() + 5 * 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       status: 'Active'
     });
@@ -510,14 +539,17 @@ export default function App() {
   };
 
   const openEditModal = (ext) => {
+    const expiry = ext.expiry_date.split('T')[0];
+    const today = getTodayStr();
+    const status = expiry < today ? 'Expired' : ext.status;
     setExtForm({
       serial_number: ext.serial_number,
       location: ext.location,
       type: ext.type,
       size: ext.size,
       installation_date: ext.installation_date.split('T')[0],
-      expiry_date: ext.expiry_date.split('T')[0],
-      status: ext.status
+      expiry_date: expiry,
+      status: status
     });
     setSelectedExtinguisher(ext);
     setActiveModal('edit-ext');
@@ -1611,12 +1643,16 @@ export default function App() {
                     <select
                       className="form-select"
                       value={extForm.status}
-                      onChange={(e) => setExtForm({ ...extForm, status: e.target.value })}
+                      onChange={(e) => {
+                        const today = getTodayStr();
+                        const isExpired = extForm.expiry_date && extForm.expiry_date < today;
+                        setExtForm({ ...extForm, status: isExpired ? 'Expired' : e.target.value });
+                      }}
                     >
-                      <option value="Active">Active</option>
-                      <option value="Maintenance">Maintenance</option>
+                      <option value="Active" disabled={extForm.expiry_date && extForm.expiry_date < getTodayStr()}>Active</option>
+                      <option value="Maintenance" disabled={extForm.expiry_date && extForm.expiry_date < getTodayStr()}>Maintenance</option>
                       <option value="Expired">Expired</option>
-                      <option value="Inactive">Inactive</option>
+                      <option value="Inactive" disabled={extForm.expiry_date && extForm.expiry_date < getTodayStr()}>Inactive</option>
                     </select>
                   </div>
                 </div>
@@ -1680,7 +1716,12 @@ export default function App() {
                       className="form-input"
                       value={extForm.expiry_date}
                       required
-                      onChange={(e) => setExtForm({ ...extForm, expiry_date: e.target.value })}
+                      onChange={(e) => {
+                        const expiry = e.target.value;
+                        const today = getTodayStr();
+                        const status = expiry && expiry < today ? 'Expired' : (extForm.status === 'Expired' ? 'Active' : extForm.status);
+                        setExtForm({ ...extForm, expiry_date: expiry, status });
+                      }}
                     />
                   </div>
                 </div>
@@ -1712,6 +1753,7 @@ export default function App() {
                     className="form-input"
                     value={inspForm.scheduled_date}
                     required
+                    min={getTodayStr()}
                     onChange={(e) => setInspForm({ ...inspForm, scheduled_date: e.target.value })}
                   />
                 </div>
